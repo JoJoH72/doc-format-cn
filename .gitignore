@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# 测试 / 临时文档（发布时不应进仓库）
+*.docx
+*.pdf
+*_已排版*
+test_*.docx
+
+# 系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
