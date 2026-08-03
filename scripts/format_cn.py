@@ -248,8 +248,8 @@ def _shade_cell(cell, hexcolor):
     tcPr.append(shd)
 
 
-def _set_cell_margins(table, lr=72, tb=14):
-    """压紧单元格内边距（dxa=1/20pt）。Word 默认左右 108(0.075″)太宽，压到 72(0.05″)省空间。"""
+def _set_cell_margins(table, lr=72, tb=80):
+    """单元格内边距（dxa=1/20pt）。上下 80≈1.4mm，表头黑底时留出足够呼吸空间。"""
     from docx.oxml.ns import qn
     from docx.oxml import OxmlElement
     tblPr = table._tbl.tblPr
@@ -350,13 +350,28 @@ def _set_col_widths(table, doc):
 def _style_table(table, short_max, doc):
     """表头强制居中（黑底白字粗体）；数据列按列内最大字数：≤short_max 居中，>short_max 左对齐；列宽按内容比例。"""
     from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.shared import RGBColor
+    from docx.shared import RGBColor, Pt
+    from docx.oxml.ns import qn
+    from docx.oxml import OxmlElement
     from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT
     nrows, ncols = len(table.rows), len(table.columns)
     if nrows == 0:
         return
     try:
-        table.style = 'Table Grid'      # 加边框
+        # 直接通过 XML 加表格边框，不用 Table Grid 样式（样式会重置单元格字体）
+        tblPr = table._tbl.tblPr
+        # 先删掉已有的 tblBorders（如果有）
+        for old_borders in tblPr.findall(qn('w:tblBorders')):
+            tblPr.remove(old_borders)
+        borders = OxmlElement('w:tblBorders')
+        for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
+            el = OxmlElement('w:' + side)
+            el.set(qn('w:val'), 'single')
+            el.set(qn('w:sz'), '4')
+            el.set(qn('w:space'), '0')
+            el.set(qn('w:color'), '000000')
+            borders.append(el)
+        tblPr.insert(0, borders)
     except Exception:
         pass
     # 清洗单元格文本
@@ -366,29 +381,29 @@ def _style_table(table, short_max, doc):
                 for run in p.runs:
                     if run.text:
                         run.text = clean_text(run.text, protect_inline_code=False)
-    # 每列对齐方式（按数据行最大字数：≤short_max 居中，>short_max 左对齐）
-    col_align = []
-    for c in range(ncols):
-        body = []
-        for r in range(1, nrows):
-            try:
-                body.append(table.cell(r, c).text)
-            except Exception:
-                body.append('')
-        body = [b for b in body if b.strip()]
-        max_len = max((len(b) for b in body), default=0)
-        col_align.append(WD_ALIGN_PARAGRAPH.CENTER if max_len <= short_max
-                         else WD_ALIGN_PARAGRAPH.LEFT)
+    # 逐单元格判定对齐：短字居中，长字左对齐（不再按整列一刀切）
     WHITE = RGBColor(0xFF, 0xFF, 0xFF)
     for r, row in enumerate(table.rows):
         for c, cell in enumerate(row.cells):
+            # 清除单元格自身的内边距（让 table 级别的 tblCellMar 生效）
+            tcPr = cell._tc.get_or_add_tcPr()
+            for mar in tcPr.findall(qn('w:tcMar')):
+                tcPr.remove(mar)
             cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER   # 垂直居中
-            if c >= len(col_align):
-                continue
-            align = WD_ALIGN_PARAGRAPH.CENTER if r == 0 else col_align[c]
+            if r == 0:
+                align = WD_ALIGN_PARAGRAPH.CENTER  # 表头始终居中
+            else:
+                txt = cell.text.strip()
+                align = WD_ALIGN_PARAGRAPH.CENTER if len(txt) <= short_max else WD_ALIGN_PARAGRAPH.LEFT
             for p in cell.paragraphs:
                 p.alignment = align
+                p.alignment = align
+                # 单倍行距 + 清除段间距：1.5 行距会导致文字偏上，视觉上不居中
+                p.paragraph_format.line_spacing = 1.0
+                p.paragraph_format.space_before = Pt(0)
+                p.paragraph_format.space_after = Pt(0)
                 for run in p.runs:
+                    _set_run_font(run, cn_font='微软雅黑')
                     if r == 0:
                         run.font.bold = True
                         run.font.color.rgb = WHITE
@@ -400,7 +415,7 @@ def _style_table(table, short_max, doc):
 
 def format_docx(path, out_path=None, clean=True, indent=True, justify=True,
                 table=True, table_short_max=4, title_style=True,
-                title_font='宋体', title_size=22, title_bold=True):
+                title_font='微软雅黑', title_size=22, title_bold=True):
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     doc = Document(path)
@@ -431,6 +446,10 @@ def format_docx(path, out_path=None, clean=True, indent=True, justify=True,
                 p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
         elif is_first and title_style:
             _style_title(p, title_font, title_size, title_bold)   # 主标题：宋体加粗二号居中
+        # 全文强制微软雅黑——给每个 run 显式设置东亚字体，防止从样式继承 fallback 到 MS Gothic
+        for run in p.runs:
+            if run.text.strip():
+                _set_run_font(run, cn_font='微软雅黑')
     for p in to_remove:
         p._element.getparent().remove(p._element)
     if clean and table:
