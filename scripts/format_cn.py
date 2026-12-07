@@ -96,7 +96,8 @@ def _fullwidth_punct(s):
     s = re.sub(r'([,;:?!])([' + CJK + CJK_PUNC + r'])',
                lambda m: FULL_MAP[m.group(1)] + m.group(2), s)
     s = re.sub(r'([' + CJK + CJK_PUNC + r'])\.', r'\1。', s)
-    s = re.sub(r'\.([' + CJK + CJK_PUNC + r'])', r'。\1', s)
+    # 点 → 。：仅当点“前面不是数字”时全角化，避免把列表序号点 1. 2. 也变成句号（数字.数字 为小数，本就不匹配）
+    s = re.sub(r'(?<!\d)\.([' + CJK + CJK_PUNC + r'])', r'。\1', s)
     s = re.sub(r'\((?=[' + CJK + CJK_PUNC + r'])', '（', s)
     s = re.sub(r'(?<=[' + CJK + CJK_PUNC + r'])\)', '）', s)
     return s
@@ -205,7 +206,7 @@ def _is_heading_paragraph(p, is_first=False):
         return True
     if re.match(r'^第[一二三四五六七八九十百千\d]+[章节部分篇课层段步条]', text):  # 第一章/第一层
         return True
-    if re.match(r'^\d+[、.．]\s', text):                                     # 1. / 1、
+    if re.match(r'^\d+[、.．](?!\d)', text):                                # 1. / 1、（序号点后非数字；无空格亦算，空格已被清洗删除）
         return True
     return False
 
